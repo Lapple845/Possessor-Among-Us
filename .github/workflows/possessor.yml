@@ -1,0 +1,35 @@
+name: possessor
+on: [push, workflow_dispatch]
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: unzip -o possessor.zip
+      - shell: bash
+        run: |
+          dotnet build Possessor -c Release 2>&1 | tee log.txt || {
+            grep -E 'error [A-Z]+[0-9]+' log.txt | sed 's|/home/runner/work/[^ ]*/Possessor/||g' | sort -u | head -10 | sed 's/^/::error::/'
+            exit 1
+          }
+      - run: |
+          git clone --depth 1 --branch 0.045 https://github.com/All-Of-Us-Mods/FusionCore fc
+          mkdir -p fc/fusionApp/src/main/assets/mods
+          cp Possessor/bin/Release/net6.0/Possessor.dll fc/fusionApp/src/main/assets/mods/
+          F=fc/fusionApp/src/main/java/dev/allofus/fusioncore/BootstrapActivity.java
+          sed -i 's|File bepInExDir = new File(dataOnSdCard, "BepInEx");|&\n        copiarMods(appContext, bepInExDir);|' $F
+          sed -i 's|    private FusionConfig prepareConfig(|    private void copiarMods(Context c, File bepInEx) {\n        File pasta = new File(bepInEx, "plugins");\n        pasta.mkdirs();\n        try (java.io.InputStream in = c.getAssets().open("mods/Possessor.dll")) {\n            java.nio.file.Files.copy(in, new File(pasta, "Possessor.dll").toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);\n        } catch (java.io.IOException e) {\n            Log.e(TAG, "Falha ao copiar o mod", e);\n        }\n    }\n&|' $F
+          sed -i 's|applicationId = "dev.allofus.fusioncore"|&\n        applicationIdSuffix = ".possessor"|' fc/fusionApp/build.gradle.kts
+          sed -i 's|>Fusion Core<|>Possessor Launcher<|' fc/fusionApp/src/main/res/values/strings.xml
+          cd fc && chmod +x gradlew && ./gradlew assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PossessorLauncher
+          path: fc/fusionApp/build/outputs/apk/debug/*.apk
